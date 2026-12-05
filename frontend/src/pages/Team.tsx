@@ -1,10 +1,10 @@
 import type { TeamResponse } from '@api/types';
-import FavButton from '@components/FavButton';
+import TeamTable from '@components/TeamTable';
 import { useSortTable } from '@global/sortTable';
 import { useApiData } from '@global/useApiData';
 import { useParams } from 'react-router-dom';
 
-import { GoalieList, PlayerRows } from './PlayerRows';
+import { GoalieTable, PlayerRows } from './PlayerRows';
 
 export default function Team() {
   const { teamId = '' } = useParams();
@@ -19,34 +19,12 @@ export default function Team() {
 
   return (
     <>
-      <table key={`team-${version}`}>
-        <tbody>
-          <tr>
-            <th>Team</th>
-            <th>Abbreviation</th>
-            <th>Wins</th>
-            <th>Losses</th>
-            <th>Ties</th>
-            <th>Un-star</th>
-          </tr>
-          <tr>
-            <td>{team.name}</td>
-            <td>{team.abbreviation}</td>
-            <td>{team.wins}</td>
-            <td>{team.losses}</td>
-            {/* team.ties: not a Team field, so this cell was always blank */}
-            <td />
-            <td>
-              <FavButton
-                objectType="team"
-                abbreviation={team.abbreviation}
-                starred={team.starred}
-                onChange={reload}
-              />
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <TeamTable
+        key={`team-${version}`}
+        teams={[team]}
+        onChange={reload}
+        linkNames={false}
+      />
       <h2>Roster</h2>
       <h3>Players</h3>
       <table key={`players-${version}`}>
@@ -62,7 +40,11 @@ export default function Team() {
         </tbody>
       </table>
       <h3>Goalies</h3>
-      <GoalieList goalies={goalies} onChange={reload} />
+      <GoalieTable
+        key={`goalies-${version}`}
+        goalies={goalies}
+        onChange={reload}
+      />
     </>
   );
 }

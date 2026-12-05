@@ -85,7 +85,43 @@ def getPlayerStats(payload):
         "savePercentage": stats.get("savePctg", stats.get("savePercentage", 0)),
         "goalsAgainst": stats.get("goalsAgainst", 0),
         "goalAgainstAverage": stats.get("goalsAgainstAvg", stats.get("goalAgainstAverage", 0)),
+    } | goalieTotals(payload)
+
+
+def goalieTotals(payload):
+    """
+    Goalie stats that featuredStats leaves out, from the same season's NHL regular-season
+    row of seasonTotals. Skaters' rows have no shotsAgainst, so this returns {} for them.
+
+    The API has no saves figure. Shots against - goals against is sometimes one short,
+    because goals against includes the odd goal that wasn't on a recorded shot (e.g. an
+    own goal). The row's save % is exact (saves / shots against), so saves come from that.
+    """
+    season = (payload.get("featuredStats") or {}).get("season")
+    rows = [
+        row for row in payload.get("seasonTotals") or []
+        if row.get("season") == season and row.get("gameTypeId") == 2
+        and row.get("leagueAbbrev") == "NHL" and "shotsAgainst" in row
+    ]
+    if not rows:
+        return {}
+    # A goalie traded mid-season has a row per team: add them up.
+    shotsAgainst = sum(row.get("shotsAgainst", 0) for row in rows)
+    goalsAgainst = sum(row.get("goalsAgainst", 0) for row in rows)
+    saves = sum(rowSaves(row) for row in rows)
+    return {
+        "shotsAgainst": shotsAgainst,
+        "goalsAgainst": goalsAgainst,
+        "saves": saves,
+        "gamesStarted": sum(row.get("gamesStarted", 0) for row in rows),
     }
+
+
+def rowSaves(row):
+    shots = row.get("shotsAgainst", 0)
+    if row.get("savePctg") is None:
+        return shots - row.get("goalsAgainst", 0)
+    return round(row["savePctg"] * shots)
 
 
 # The player's details from their landing page.

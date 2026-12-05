@@ -31,6 +31,9 @@ export default defineConfig({
     },
   },
   base: '/nhl-fantasy/',
+  // Yarn hoists every package to the root node_modules, so frontend/ has none and Vite
+  // would otherwise put its dependency cache in frontend/.vite.
+  cacheDir: path.resolve(import.meta.dirname, '../node_modules/.vite'),
   resolve: {
     alias: {
       '@components': path.resolve(import.meta.dirname, './src/components'),

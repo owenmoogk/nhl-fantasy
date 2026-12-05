@@ -48,7 +48,16 @@ export interface Player extends Person {
   shots: number;
 }
 
-export type Goalie = Person;
+export interface Goalie extends Person {
+  games: number;
+  wins: number;
+  losses: number;
+  ot: number;
+  saves: number;
+  savePercentage: string;
+  goalAgainstAverage: string;
+  shutouts: number;
+}
 
 export interface TeamsResponse {
   teams: Team[];

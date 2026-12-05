@@ -111,7 +111,7 @@ class Goalie(models.Model):
     evenStrengthSavePercentage = models.DecimalField(decimal_places=14, max_digits=100, default=0)
 
     goalsAgainst = models.IntegerField(default=0)
-    goalAgainstAverage = models.DecimalField(decimal_places=1, max_digits=100, default=0)
+    goalAgainstAverage = models.DecimalField(decimal_places=2, max_digits=100, default=0)
 
     games = models.IntegerField(default=0)
     gamesStarted = models.IntegerField(default=0) 
