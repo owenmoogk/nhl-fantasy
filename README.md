@@ -9,18 +9,23 @@ Live at **https://owenmoogk.com/nhl-fantasy/**.
 
 ```
 browser ──▶ owenmoogk.com/nhl-fantasy/   GitHub Pages: the React frontend (static)
-browser ──▶ nhl.owenmoogk.com/api/...    Cloudflare Tunnel → basement server, 127.0.0.1:8790
+browser ──▶ nhl.owenmoogk.com/api/...    Cloudflare Tunnel → basement server, 127.0.0.1:8791
               Django + gunicorn in Docker, SQLite in ~/nhl-fantasy/data
               nhl.owenmoogk.com/admin/   Django admin
 scheduler ─▶ api-web.nhle.com            team standings and player stats, daily at 09:00 UTC
-              (second container, same image and data/)
+              (second container, same image and data/; also snapshots the database at 03:00)
 
-server's data/ ──▶ NAS, nightly tar.gz (homelab repo's backup script)
+data/snapshot/ ──▶ NAS, nightly tar.gz at 03:50 UTC (the `backup` container)
 ```
 
 - **Data** lives in `~/nhl-fantasy/data/db.sqlite3` on the server: accounts, favourites, and the
   cached NHL data.
-- **Refresh:** the `scheduler` container runs `manage.py sync_nhl --schedule`: teams (one request),
+- **Backups:** the scheduler copies the database to `data/snapshot/db.sqlite3` at 03:00 UTC
+  (SQLite's `VACUUM INTO`, so the copy is consistent), and `backend` saves a copy to
+  `data/snapshot/pre-migration/` before applying migrations (the last 5 are kept). The
+  `backup` container archives `snapshot/` to the NAS at 03:50 UTC and keeps 30 days.
+  See [Restoring a backup](#restoring-a-backup).
+- **Refresh:** the `scheduler` container (`manage.py run_scheduler`) refreshes teams (one request),
   then every rostered player (one request per team roster and per player, about 850 in all,
   spaced 0.25 s apart, so roughly 5 minutes). It runs daily at `SYNC_HOUR_UTC` (9:00 UTC,
   after the night's games), and at once on start if the latest 9:00 passed without a good
@@ -52,14 +57,16 @@ Needs Node 22+, yarn 1, and uv.
 ```sh
 yarn install
 cp backend/.env.example backend/.env    # DEBUG=true, data in backend/.data/
-yarn dev                                 # Django :8790 + frontend http://localhost:3000/nhl-fantasy/
+yarn dev                                 # Django :8791 + frontend http://localhost:3000/nhl-fantasy/
 ```
 
 Vite proxies `/api` and `/admin` to Django, so dev is a single origin and the admin is at
 http://localhost:3000/admin/. `yarn dev` doesn't run the scheduler; refresh the NHL data by hand:
 
 ```sh
-yarn sync     # teams, then players (~5 minutes)
+yarn sync      # teams, then players (~5 minutes)
+yarn db:pull   # or: replace backend/.data/db.sqlite3 with the newest NAS backup (stop yarn dev
+               # first; the old file is kept as db.sqlite3.before-pull)
 ```
 
 To make an admin account:
@@ -96,16 +103,30 @@ This bumps the root version and pushes a `vX.Y.Z` tag. One tag releases both hal
    checks the backend's `/healthz` and that the scheduler stays up, and rolls back if either
    fails.
 
+## Restoring a backup
+
+On the server, stop the app, put a snapshot in place of the database, and start it again:
+```sh
+cd ~/nhl-fantasy && docker compose down
+ls /mnt/nas/minecraft/server-state/nhl-fantasy/          # nhl-fantasy_<date>.tar.gz, newest last
+tar -xzf /mnt/nas/minecraft/server-state/nhl-fantasy/nhl-fantasy_<date>.tar.gz -C /tmp
+cp /tmp/backup/data/snapshot/db.sqlite3 data/db.sqlite3  # or a pre-migration/ copy
+docker compose up -d
+```
+`data/snapshot/` on the server also holds last night's copy and the pre-migration copies, if
+the NAS isn't needed.
+
 ## One-time setup
 
-### 1. Server (same box and pattern as the-compiler and ical-display)
+### 1. Server (same box and pattern as the-compiler, ical-display and trip-prices)
+The backend runs in Docker from `~/nhl-fantasy`:
 ```
 ~/nhl-fantasy/
   compose.yaml   installed by each deploy (from backend/deploy/compose.yaml)
   .env           TAG=vX.Y.Z, APP_UID=, APP_GID= (the user that owns data/)
   secrets.env    installed by each deploy from GitHub secrets (chmod 600)
   deploy.sh      copy of backend/deploy/deploy.sh (the deploy key's forced command)
-  data/          db.sqlite3
+  data/          db.sqlite3 (the only live copy) and snapshot/
 ```
 ```sh
 mkdir -p ~/nhl-fantasy/data && cd ~/nhl-fantasy
@@ -115,11 +136,13 @@ printf 'TAG=\nAPP_UID=%s\nAPP_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 To keep existing accounts and favourites, copy a `db.sqlite3` into `~/nhl-fantasy/data/` before
 the first deploy (the `backend` container migrates it on start). Otherwise it starts empty.
 
-The `backend` container shares the host network and listens on `127.0.0.1:8790` (the-compiler
-uses 8788, ical-display 8789); `scheduler` only makes outbound requests and stays on Docker's
-default network. Add `~/nhl-fantasy/data` to the NAS backup script.
+The deploy user must be in the `docker` group. `backend` shares the host network and listens on
+`127.0.0.1:8791` (learn-mcp uses 8787, the-compiler 8788, ical-display 8789, trip-prices 8790);
+`scheduler` only makes outbound requests and stays on Docker's default network; `backup` has no
+network. Logs: `docker compose logs -f` in `~/nhl-fantasy`.
 
-Add a **new** deploy key to `~/.ssh/authorized_keys` (a forced command is per key):
+Add a **new** deploy key to `~/.ssh/authorized_keys`. A forced command is set per key,
+so it can't share the other apps' keys:
 ```
 command="/home/USER/nhl-fantasy/deploy.sh",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... nhl-fantasy-deploy
 ```
@@ -131,11 +154,13 @@ cd ~/nhl-fantasy && docker compose exec backend python manage.py createsuperuser
 ```
 
 ### 2. Cloudflare
-In the existing tunnel, add a public hostname `nhl.owenmoogk.com` → `http://localhost:8790`.
+In the existing tunnel, add a public hostname `nhl.owenmoogk.com` → `http://localhost:8791`.
+SSH for deploys reuses the existing SSH hostname and Access service token.
 
 ### 3. This repo's settings
 - **Pages:** Source = *GitHub Actions*.
 - **Secrets:** `DEPLOY_SSH_KEY` (the new key's private half), `DEPLOY_KNOWN_HOSTS`,
-  `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, and `DJANGO_SECRET_KEY`
-  (`python -c "import secrets; print(secrets.token_urlsafe(50))"`).
-- **Variables:** `DEPLOY_HOST`, `DEPLOY_USER`
+  `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (the same values as the other apps), and
+  `DJANGO_SECRET_KEY` (`python -c "import secrets; print(secrets.token_urlsafe(50))"`).
+  GitHub never shows a secret again, so keep your own copy.
+- **Variables:** `DEPLOY_HOST`, `DEPLOY_USER` (the same values as the other apps)

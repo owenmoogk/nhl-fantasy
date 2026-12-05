@@ -7,7 +7,7 @@ import eslint from 'vite-plugin-eslint';
 // one origin: no CORS, and the Django admin works at http://localhost:3000/admin/.
 // The Host header is kept (localhost:3000), so Django's CSRF origin check and the
 // admin's redirects see the address in the browser.
-const BACKEND = { target: 'http://localhost:8790', changeOrigin: false };
+const BACKEND = { target: 'http://localhost:8791', changeOrigin: false };
 
 export default defineConfig({
   plugins: [

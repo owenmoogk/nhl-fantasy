@@ -13,5 +13,6 @@
 backend/.data
 backend/staticfiles
 backend/deploy
+backend/scripts
 backend/.env.example
 frontend

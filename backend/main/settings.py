@@ -57,9 +57,11 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # send cookies (CORS) and make POSTs (CSRF). Empty in dev, where Vite proxies to us.
 FRONTEND_ORIGINS = env_list("FRONTEND_ORIGIN")
 
-# When the scheduler (`manage.py sync_nhl --schedule`) refreshes the NHL data each day, in
+# When the scheduler (`manage.py run_scheduler`) refreshes the NHL data each day, in
 # UTC. 9:00 UTC is 4-5 a.m. Eastern, after the night's last games have finished.
 SYNC_HOUR_UTC = int(os.environ.get("SYNC_HOUR_UTC", "9"))
+# When the scheduler copies the database to DATA_DIR/snapshot/ for the nightly backup (UTC).
+SNAPSHOT_HOUR_UTC = int(os.environ.get("SNAPSHOT_HOUR_UTC", "3"))
 
 # Shown on /healthz; set from the release tag by the Docker build.
 APP_VERSION = os.environ.get("APP_VERSION", "dev")

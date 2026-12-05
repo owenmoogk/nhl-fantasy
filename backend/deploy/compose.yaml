@@ -1,8 +1,8 @@
 # Runs on the server from ~/nhl-fantasy. CI sends this file and secrets.env with each
 # deploy (see backend/deploy/deploy.sh); TAG, APP_UID and APP_GID come from ~/nhl-fantasy/.env.
 #
-# Two containers from the same image: `backend` serves the API, `scheduler` refreshes the
-# NHL data daily (manage.py sync_nhl --schedule). Both use ./data.
+# `backend` serves the API; `scheduler` (same image) refreshes the NHL data daily and
+# snapshots the database nightly; `backup` archives that snapshot to the NAS.
 name: nhl-fantasy
 
 # Settings both services share.
@@ -18,11 +18,14 @@ x-app: &app
     - path: ./secrets.env
       format: raw
   environment: &env
-    # db.sqlite3: accounts, favourites, and the cached NHL data.
-    # Back up ~/nhl-fantasy/data with the homelab repo's NAS backup script.
+    # db.sqlite3: accounts, favourites and the cached NHL data (the only live copy), and
+    # snapshot/: the nightly copy plus pre-migration/ (a copy from before each migration);
+    # both backed up below.
     DATA_DIR: /data
     # The daily NHL refresh, in UTC (9 = 4-5 a.m. Eastern, after the night's games).
     SYNC_HOUR_UTC: "9"
+    # The nightly snapshot for the backup, in UTC, before the backup at 03:50.
+    SNAPSHOT_HOUR_UTC: "3"
   volumes:
     - ./data:/data
   read_only: true
@@ -40,28 +43,72 @@ services:
     <<: *app
     environment:
       <<: *env
-      PORT: "8790"
+      PORT: "8791"
       HOST: 127.0.0.1
       # 127.0.0.1 and localhost for the healthcheck and deploy.sh's curl.
       ALLOWED_HOSTS: nhl.owenmoogk.com,127.0.0.1,localhost
       # The GitHub Pages origin (the app is at https://owenmoogk.com/nhl-fantasy/).
       FRONTEND_ORIGIN: https://owenmoogk.com
-    # Listens on 127.0.0.1:8790 on the host's network, where cloudflared reaches it.
+    # Listens on 127.0.0.1:8791 on the host's network, where cloudflared reaches it.
     network_mode: host
     # Stay out of the way of anything else on the box (e.g. a game server).
     cpus: 0.5
     mem_limit: 256m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8791/healthz', timeout=4)"]
       interval: 30s
       timeout: 5s
       start_period: 30s
 
   scheduler:
     <<: *app
-    # Refreshes at once if the data is over a day old, then daily at SYNC_HOUR_UTC;
-    # retries an hour after a failure. Waits for `backend` to apply migrations first.
-    # Only makes outbound requests, so it stays on the default network.
-    entrypoint: ["python", "manage.py", "sync_nhl", "--schedule"]
+    # The NHL refresh: at once if the latest 9:00 passed without one, then daily at
+    # SYNC_HOUR_UTC, retried an hour after a failure. The snapshot: daily at
+    # SNAPSHOT_HOUR_UTC. Waits for `backend` to apply migrations first. Only makes
+    # outbound requests, so it stays on the default network.
+    entrypoint: ["python", "manage.py", "run_scheduler"]
     cpus: 0.25
     mem_limit: 192m
+
+  # Nightly backup of the database snapshot to the NAS: one archive per night in
+  # /mnt/nas/minecraft/server-state/nhl-fantasy/, kept 30 days. Restore by stopping the
+  # app and copying snapshot/db.sqlite3 from an archive to data/db.sqlite3 (see the README).
+  # To back up somewhere else, change BACKUP_ARCHIVE or add one of the image's other
+  # storage backends: https://offen.github.io/docker-volume-backup/
+  backup:
+    image: offen/docker-volume-backup:v2.50.2
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    # The image skips a missing archive folder without failing, so create it first.
+    entrypoint: ["sh", "-c", "mkdir -p \"$$BACKUP_ARCHIVE\" && exec backup -foreground"]
+    environment:
+      # UTC. The other apps on the box back up at 03:30, 03:35, 03:40 and 03:45.
+      BACKUP_CRON_EXPRESSION: "50 3 * * *"
+      BACKUP_FILENAME: nhl-fantasy_%Y-%m-%d_%H-%M-%S.tar.gz
+      # Only the snapshot: the live database file can be mid-write.
+      BACKUP_SOURCES: /backup/data/snapshot
+      BACKUP_ARCHIVE: /nas/server-state/nhl-fantasy
+      BACKUP_RETENTION_DAYS: "30"
+      BACKUP_PRUNING_PREFIX: nhl-fantasy_
+    volumes:
+      - ./data:/backup/data:ro
+      # The NAS share (a systemd automount on the host, see the homelab repo). rslave lets
+      # the container see it mount and unmount after it has started.
+      - type: bind
+        source: /mnt/nas/minecraft
+        target: /nas
+        bind:
+          propagation: rslave
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/lock
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.5
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
