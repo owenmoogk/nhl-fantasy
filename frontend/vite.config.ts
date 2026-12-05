@@ -1,0 +1,42 @@
+import react from '@vitejs/plugin-react';
+import path from 'path';
+import { defineConfig } from 'vite';
+import eslint from 'vite-plugin-eslint';
+
+// The Django dev server (`yarn dev:backend`). These paths are proxied so dev runs on
+// one origin: no CORS, and the Django admin works at http://localhost:3000/admin/.
+// The Host header is kept (localhost:3000), so Django's CSRF origin check and the
+// admin's redirects see the address in the browser.
+const BACKEND = { target: 'http://localhost:8790', changeOrigin: false };
+
+export default defineConfig({
+  plugins: [
+    react({
+      jsxRuntime: 'automatic',
+    }),
+    eslint({
+      include: ['src/**/*.ts', 'src/**/*.tsx'],
+      emitWarning: true,
+      emitError: false,
+      failOnWarning: false,
+      failOnError: false,
+    }),
+  ],
+  server: {
+    port: 3000,
+    proxy: {
+      '/api': BACKEND,
+      '/admin': BACKEND,
+      '/static': BACKEND,
+    },
+  },
+  base: '/nhl-fantasy/',
+  resolve: {
+    alias: {
+      '@components': path.resolve(import.meta.dirname, './src/components'),
+      '@pages': path.resolve(import.meta.dirname, './src/pages'),
+      '@api': path.resolve(import.meta.dirname, './src/api'),
+      '@global': path.resolve(import.meta.dirname, './src/global'),
+    },
+  },
+});

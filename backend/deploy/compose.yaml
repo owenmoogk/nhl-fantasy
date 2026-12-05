@@ -1,0 +1,67 @@
+# Runs on the server from ~/nhl-fantasy. CI sends this file and secrets.env with each
+# deploy (see backend/deploy/deploy.sh); TAG, APP_UID and APP_GID come from ~/nhl-fantasy/.env.
+#
+# Two containers from the same image: `backend` serves the API, `scheduler` refreshes the
+# NHL data daily (manage.py sync_nhl --schedule). Both use ./data.
+name: nhl-fantasy
+
+# Settings both services share.
+x-app: &app
+  image: ghcr.io/owenmoogk/nhl-fantasy:${TAG:?set TAG in .env}
+  restart: unless-stopped
+  init: true
+  # Run as the owner of ./data so files it writes stay editable on the host.
+  user: "${APP_UID:-1000}:${APP_GID:-1000}"
+  # DJANGO_SECRET_KEY, written by each deploy from the repo's GitHub secrets
+  # (see the deploy-backend job in ci.yml).
+  env_file:
+    - path: ./secrets.env
+      format: raw
+  environment: &env
+    # db.sqlite3: accounts, favourites, and the cached NHL data.
+    # Back up ~/nhl-fantasy/data with the homelab repo's NAS backup script.
+    DATA_DIR: /data
+    # The daily NHL refresh, in UTC (9 = 4-5 a.m. Eastern, after the night's games).
+    SYNC_HOUR_UTC: "9"
+  volumes:
+    - ./data:/data
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  backend:
+    <<: *app
+    environment:
+      <<: *env
+      PORT: "8790"
+      HOST: 127.0.0.1
+      # 127.0.0.1 and localhost for the healthcheck and deploy.sh's curl.
+      ALLOWED_HOSTS: nhl.owenmoogk.com,127.0.0.1,localhost
+      # The GitHub Pages origin (the app is at https://owenmoogk.com/nhl-fantasy/).
+      FRONTEND_ORIGIN: https://owenmoogk.com
+    # Listens on 127.0.0.1:8790 on the host's network, where cloudflared reaches it.
+    network_mode: host
+    # Stay out of the way of anything else on the box (e.g. a game server).
+    cpus: 0.5
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+
+  scheduler:
+    <<: *app
+    # Refreshes at once if the data is over a day old, then daily at SYNC_HOUR_UTC;
+    # retries an hour after a failure. Waits for `backend` to apply migrations first.
+    # Only makes outbound requests, so it stays on the default network.
+    entrypoint: ["python", "manage.py", "sync_nhl", "--schedule"]
+    cpus: 0.25
+    mem_limit: 192m

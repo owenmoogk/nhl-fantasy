@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/*.pyc
+**/.venv
+.venv
+.git
+.github
+.env
+.env.*
+**/.env
+*.log
+backend/.data
+backend/staticfiles
+backend/deploy
+backend/.env.example
+frontend

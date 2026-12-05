@@ -1,5 +1,16 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
 
-src/db.sqlite3
-src/teamTime.txt
-src/playerTime.txt
-__pycache__
+.env
+.env.*
+!.env.example
+
+# local data used by `yarn dev` (DATA_DIR): db.sqlite3
+backend/.data/
+# collectstatic output (built into the Docker image)
+backend/staticfiles/
