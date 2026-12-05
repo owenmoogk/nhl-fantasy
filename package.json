@@ -1,7 +1,7 @@
 {
   "name": "nhl-fantasy",
   "private": true,
-  "version": "0.1.1",
+  "version": "1.0.0",
   "workspaces": [
     "frontend"
   ],
