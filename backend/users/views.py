@@ -59,13 +59,9 @@ def register(request):
         user = form.save()
         login(request, user)
         return JsonResponse(me(request.user))
-    else:
-        event = form.cleaned_data
-        if event.get("password1") != event.get("password2"):
-            errorMsg = "Passwords do not match"
-        else:
-            errorMsg = "Username already exists"
-        return JsonResponse({"error": errorMsg}, status=400)
+    # Django's own messages, e.g. "A user with that username already exists." or
+    # "The two password fields didn't match.", per field.
+    return form_errors(form)
 
 
 @require_POST

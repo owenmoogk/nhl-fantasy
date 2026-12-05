@@ -33,7 +33,8 @@ def updateTeams():
         instance, created = Team.objects.get_or_create(abbreviation=team_abbreviation)
         for attr, value in team_data.items():
             setattr(instance, attr, value)
-        instance.save()
+        # Only the fields fetched here, never `users`: a star added while this ran stays.
+        instance.save(update_fields=list(team_data))
         updated += 1
 
     if not updated:

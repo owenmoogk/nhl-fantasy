@@ -46,7 +46,8 @@ def updatePlayers():
             instance, created = Goalie.objects.get_or_create(id=playerId)
         for attr, value in playerData.items():
             setattr(instance, attr, value)
-        instance.save()
+        # Only the fields fetched here, never `users`: a star added while this ran stays.
+        instance.save(update_fields=[attr for attr in playerData if attr != "id"])
         updated += 1
 
     log.info("Players: updated %d, failed %d", updated, len(failed))

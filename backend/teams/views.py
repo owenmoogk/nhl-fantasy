@@ -1,41 +1,55 @@
+from django.db import transaction
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 from main.api import api_login_required, serialize
 from .models import Team
 from players.models import *
 
-def favorite(request):
-    if request.POST.get("objectType") == "team":
-        obj = Team.objects.get(abbreviation = request.POST.get("abbreviation"))
-    elif request.POST.get("objectType") == "player":
-        obj = Player.objects.get(id = request.POST.get("id"))
-    elif request.POST.get("objectType") == "goalie":
-        obj = Goalie.objects.get(id = request.POST.get("id"))
 
-    userList = obj.users
-
-    if userList == None:
-        userList = []
-
-    if request.user.id not in userList and "star" in request.POST:
-        userList.append(request.user.id)
-    if request.user.id in userList and "unstar" in request.POST:
-        userList.remove(request.user.id)
-
-    obj.users = userList
-    obj.save()
-
-def handlePost(request):
-    if "star" in request.POST or "unstar" in request.POST:
-        favorite(request)
+def bad_request(message):
+    return JsonResponse({"error": message}, status=400)
 
 
-# The star/unstar buttons post here (form-encoded, the same fields the old forms sent).
+# The star/unstar buttons post here, form-encoded: objectType (team, player or goalie),
+# abbreviation (teams) or id (players and goalies), and a field named star or unstar.
 @require_POST
 @api_login_required
 def favoritesView(request):
-    handlePost(request)
-    return JsonResponse({"ok": True})
+    post = request.POST
+    objectType = post.get("objectType")
+    star, unstar = "star" in post, "unstar" in post
+    if star == unstar:
+        return bad_request("Send exactly one of star or unstar")
+
+    if objectType == "team":
+        key = post.get("abbreviation", "")
+        if not key:
+            return bad_request("Missing abbreviation")
+        model, lookup = Team, {"abbreviation": key}
+    elif objectType in ("player", "goalie"):
+        try:
+            key = int(post.get("id", ""))
+        except ValueError:
+            return bad_request("id must be a number")
+        model, lookup = (Player if objectType == "player" else Goalie), {"id": key}
+    else:
+        return bad_request("objectType must be team, player or goalie")
+
+    # One transaction, which takes SQLite's write lock up front (transaction_mode
+    # IMMEDIATE in settings), so two people starring the same thing at once can't
+    # overwrite each other's change to the users list.
+    with transaction.atomic():
+        obj = model.objects.filter(**lookup).first()
+        if obj is None:
+            return JsonResponse({"error": f"{objectType.capitalize()} not found"}, status=404)
+        users = list(obj.users or [])
+        if star and request.user.id not in users:
+            users.append(request.user.id)
+        if unstar and request.user.id in users:
+            users.remove(request.user.id)
+        obj.users = users
+        obj.save(update_fields=["users"])
+    return JsonResponse({"ok": True, "starred": star})
 
 
 @require_GET
